@@ -1,3 +1,16 @@
+﻿## Student Information
+
+| Field | Details |
+|---|---|
+| **Student Name** | Mst. Setara Khatun |
+| **Student ID** | 11230321387 |
+| **Department** | Computer Science and Engineering (CSE) |
+| **Course** | Computer Graphics Lab |
+| **Project Type** | Individual Game Development Project |
+| **University** | Northern University of Business and Technology, Khulna |
+| **Technology** | Python 3.14 + Pygame CE |
+
+---
 <div align="center">
 
 # NEON SHADOWS
@@ -203,3 +216,4 @@ python src/main.py
 Made for learning, creativity, and the love of game development.
 
 </div>
+
