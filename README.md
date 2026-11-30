@@ -169,7 +169,7 @@ python src/main.py
 ## Development Roadmap
 
 - [x] Week 01 - Project setup, proposal, repository and playable prototype
-- [ ] Week 02 - Gameplay refinement and environment improvements
+- [x] Week 02 - Gameplay refinement and environment improvements
 - [ ] Week 03 - Maze and player improvements
 - [ ] Week 04 - Gameplay mechanics and interactions
 - [ ] Week 05 - Enemy, scoring and visual-effect refinement
@@ -179,6 +179,7 @@ python src/main.py
 
 - [Project Proposal](Cyber-Maze-Escape-Proposal.md)
 - [Week 01 Progress Report](Weekly-Progress/Week-01.md)
+- [Week 02 Progress Report](Weekly-Progress/Week-02.md)
 
 ## Project Information
 

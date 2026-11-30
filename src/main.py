@@ -2,10 +2,84 @@ import pygame
 import sys
 import random
 import math
+import json
+from array import array
 from pathlib import Path
 
 pygame.init()
 pygame.mixer.init()
+
+# CINEMATIC GAME SOUND EFFECTS
+def create_sfx(kind):
+    sample_rate = 44100
+    durations = {"laser": 0.34, "explosion": 0.90, "coin": 0.42}
+    duration = durations[kind]
+    count = int(sample_rate * duration)
+    samples = array("h")
+    lowpass = 0.0
+
+    for i in range(count):
+        t = i / sample_rate
+        p = i / max(1, count - 1)
+        noise = random.uniform(-1.0, 1.0)
+
+        if kind == "laser":
+            # Electric discharge with a falling energy-frequency sweep.
+            freq = 1050 * (1 - p) ** 1.65 + 95
+            phase = 2 * math.pi * freq * t
+            body = math.sin(phase + 2.2 * math.sin(phase * 0.19))
+            crack = noise * math.exp(-t * 48) * 0.42
+            sub = math.sin(2 * math.pi * 105 * t) * math.exp(-t * 13) * 0.25
+            envelope = (1 - p) ** 1.15
+            value = (body * 0.48 + crack + sub) * envelope
+
+        elif kind == "coin":
+            # Bright metallic resonance, not a two-note ringtone.
+            attack = min(1.0, t * 90)
+            decay = math.exp(-t * 8.5)
+            shimmer = (
+                math.sin(2 * math.pi * 1760 * t) * 0.48
+                + math.sin(2 * math.pi * 2637 * t) * 0.25
+                + math.sin(2 * math.pi * 3525 * t) * 0.14
+                + math.sin(2 * math.pi * 4210 * t) * 0.08
+            )
+            metallic_hit = noise * math.exp(-t * 95) * 0.12
+            value = (shimmer * decay + metallic_hit) * attack * 0.72
+
+        else:
+            # Filtered noise creates a heavy explosion rather than a beep.
+            lowpass += (noise - lowpass) * 0.075
+            tail = (1 - p) ** 1.8
+            bass_freq = 68 - 30 * p
+            bass = math.sin(2 * math.pi * bass_freq * t) * math.exp(-t * 3.2)
+            thump = math.sin(2 * math.pi * 46 * t) * math.exp(-t * 17)
+            debris = (noise * 0.62 + lowpass * 1.3) * math.exp(-t * 4.8)
+            initial_crack = noise * math.exp(-t * 34) * 0.7
+            value = (bass * 0.48 + thump * 0.65 + debris * 0.72 + initial_crack) * tail
+
+        samples.append(int(max(-1.0, min(1.0, value)) * 32767))
+
+    try:
+        sound = pygame.mixer.Sound(buffer=samples.tobytes())
+        volumes = {"laser": 0.24, "explosion": 0.52, "coin": 0.32}
+        sound.set_volume(volumes[kind])
+        return sound
+    except (pygame.error, TypeError):
+        return None
+
+
+def play_sfx(sound):
+    if sound is not None:
+        try:
+            sound.play()
+        except pygame.error:
+            pass
+
+
+laser_sound = create_sfx("laser")
+explosion_sound = create_sfx("explosion")
+coin_sound = create_sfx("coin")
+
 
 WIDTH, HEIGHT = 1200, 700
 FPS = 60
@@ -40,6 +114,7 @@ except Exception:
     menu_image.fill(DARK)
 
 music_on = True
+last_laser_sound = 0
 try:
     pygame.mixer.music.load(str(ASSET / "fantasy_music.wav"))
     pygame.mixer.music.set_volume(0.22)
@@ -48,23 +123,49 @@ except Exception:
     pass
 
 questions = [
-    ("Which language is used in this game?", ["Python", "Java", "C++", "PHP"], 0),
-    ("What does CPU stand for?", ["Computer Personal Unit", "Central Processing Unit", "Control Program Unit", "Central Power Unit"], 1),
-    ("Which one is an input device?", ["Monitor", "Printer", "Keyboard", "Speaker"], 2),
-    ("Which data structure uses FIFO?", ["Stack", "Queue", "Tree", "Graph"], 1),
-    ("What does HTML stand for?", ["HyperText Markup Language", "HighText Machine Language", "Hyper Transfer Main Link", "Home Tool Markup Language"], 0),
-    ("Which symbol is used for Python comments?", ["//", "<!-- -->", "#", "**"], 2),
-    ("Which one is an operating system?", ["Python", "Windows", "HTML", "MySQL"], 1),
-    ("What is the brain of a computer?", ["RAM", "Hard Disk", "CPU", "Monitor"], 2),
-    ("Which protocol secures websites?", ["HTTP", "FTP", "HTTPS", "SMTP"], 2),
-    ("What is binary form of decimal 2?", ["10", "11", "01", "100"], 0),
+    ("What is Computer Graphics?", ["Creating and manipulating images using computers", "Writing computer programs only", "Managing computer networks", "Storing database records"], 0),
+    ("What is a pixel?", ["A drawing algorithm", "The smallest addressable element of a digital image", "A type of computer memory", "A geometric transformation"], 1),
+    ("What does DDA stand for?", ["Digital Differential Analyzer", "Direct Drawing Algorithm", "Data Display Application", "Digital Design Analysis"], 0),
+    ("Which method is used by the DDA line drawing algorithm?", ["Random pixel selection", "Circle approximation", "Incremental calculation of coordinates", "Image compression"], 2),
+    ("What is the slope formula of a straight line?", ["(x2-x1)/(y2-y1)", "(y2-y1)/(x2-x1)", "x1+y1", "x2*y2"], 1),
+    ("What is the slope of a vertical line?", ["Zero", "One", "Positive", "Undefined"], 3),
+    ("Which type of arithmetic is mainly used by Bresenham's line algorithm?", ["Integer arithmetic", "Floating-point division only", "Matrix multiplication only", "Trigonometric calculation only"], 0),
+    ("What does translation do in 2D graphics?", ["Changes an object's color", "Rotates an object", "Moves an object from one position to another", "Deletes an object"], 2),
+    ("What does scaling do?", ["Changes the position only", "Changes the size of an object", "Changes the background", "Changes the screen resolution"], 1),
+    ("What does rotation do in 2D graphics?", ["Moves an object horizontally", "Changes an object's size", "Changes an object's color", "Turns an object around a fixed point"], 3),
 ]
-
 screen_name = "home"
 buttons = []
 score = 0
 lives = 3
 level = 1
+PROGRESS_FILE = ROOT / ".neon_shadows_progress.json"
+
+LEVEL_CONFIG = {
+    1:  {"name": "Cyber Entry",    "coins": 6,  "speed": 430, "patrol_min": 5, "patrol_max": 13},
+    2:  {"name": "Neon Pursuit",   "coins": 7,  "speed": 390, "patrol_min": 5, "patrol_max": 13},
+    3:  {"name": "Shadow Trap",    "coins": 8,  "speed": 360, "patrol_min": 5, "patrol_max": 14},
+    4:  {"name": "Data Heist",     "coins": 9,  "speed": 340, "patrol_min": 6, "patrol_max": 14},
+    5:  {"name": "Firewall Zone",  "coins": 10, "speed": 320, "patrol_min": 6, "patrol_max": 14},
+    6:  {"name": "Dark Network",   "coins": 11, "speed": 300, "patrol_min": 6, "patrol_max": 15},
+    7:  {"name": "Cyber Hunter",   "coins": 12, "speed": 280, "patrol_min": 7, "patrol_max": 15},
+    8:  {"name": "Quantum Maze",   "coins": 13, "speed": 260, "patrol_min": 7, "patrol_max": 15},
+    9:  {"name": "Elite Security", "coins": 14, "speed": 240, "patrol_min": 7, "patrol_max": 16},
+    10: {"name": "Final Escape",   "coins": 15, "speed": 190, "patrol_min": 8, "patrol_max": 16},
+}
+
+try:
+    saved_progress = json.loads(PROGRESS_FILE.read_text(encoding="utf-8"))
+    max_unlocked_level = max(1, min(10, int(saved_progress.get("max_unlocked_level", 1))))
+except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    max_unlocked_level = 1
+
+def save_progress():
+    PROGRESS_FILE.write_text(
+        json.dumps({"max_unlocked_level": max_unlocked_level}, indent=2),
+        encoding="utf-8"
+    )
+
 question_number = 0
 quiz_active = False
 question_start = 0
@@ -79,7 +180,7 @@ TILE = 40
 OX, OY = 100, 95
 maze = []
 player = [1, 1]
-terminal = (23, 11)
+terminal = (3, 1)
 exit_cell = (23, 1)
 terminal_unlocked = False
 exit_unlocked = False
@@ -155,8 +256,12 @@ def make_maze():
     candidates = [
         c for c in reachable
         if c not in (start, terminal, exit_cell)
-        and abs(c[0] - start[0]) + abs(c[1] - start[1]) >= 5
+        and abs(c[0] - start[0]) + abs(c[1] - start[1]) >= 3
     ]
+    level_settings = LEVEL_CONFIG.get(level, LEVEL_CONFIG[10])
+    patrol_min = level_settings["patrol_min"]
+    patrol_max = level_settings["patrol_max"]
+
     for _ in range(35):
         if len(candidates) < 2:
             break
@@ -180,7 +285,7 @@ def make_maze():
                 path.append(cur)
                 cur = came_from[cur]
             path.reverse()
-            if 5 <= len(path) <= 13:
+            if patrol_min <= len(path) <= patrol_max and all(abs(p[0] - start[0]) + abs(p[1] - start[1]) >= 2 for p in path):
                 enemy_path = path
                 break
 
@@ -196,11 +301,13 @@ def make_maze():
         if c not in (start, terminal, exit_cell)
         and c not in enemy_path
     ]
-    coins = random.sample(coin_spots, min(6, len(coin_spots)))
+    coin_target = min(LEVEL_CONFIG.get(level, LEVEL_CONFIG[10])["coins"], len(coin_spots))
+    coins = random.sample(coin_spots, coin_target)
 
-def start_game():
+def start_game(selected_level=None):
     global score, lives, level, question_number, screen_name, collected_coins
-    score, lives, level, question_number = 0, 3, 1, 0
+    score, lives, question_number = 0, 3, 0
+    level = 1 if selected_level is None else selected_level
     collected_coins = 0
     make_maze()
     screen_name = "game"
@@ -236,85 +343,990 @@ def draw_maze():
     now = pygame.time.get_ticks()
     pulse = (math.sin(now * 0.004) + 1) / 2
 
-    screen.fill((3, 6, 19))
+    screen.fill((4, 8, 19))
 
-    # Neon maze tiles
-    for y in range(ROWS):
-        for x in range(COLS):
-            rect = pygame.Rect(OX + x*TILE, OY + y*TILE, TILE, TILE)
-            if maze[y][x] == 1:
-                pygame.draw.rect(screen, (15, 24, 49), rect)
-                pygame.draw.rect(screen, (25, 54, 91), rect, 1)
-                if (x + y) % 3 == 0:
-                    pygame.draw.line(screen, (23, 39, 69),
-                                     rect.topleft, rect.bottomright, 1)
-            else:
-                pygame.draw.rect(screen, (7, 13, 29), rect)
-                pygame.draw.rect(screen, (12, 28, 48), rect, 1)
+    # --------------------------------------------------
+    # BACKGROUND - CYBER COMMAND ENVIRONMENT
+    # --------------------------------------------------
+    for y in range(0, HEIGHT, 4):
+        shade = max(0, 13 - int(y / 65))
+        pygame.draw.line(
+            screen,
+            (5, 10 + shade, 23 + shade),
+            (0, y), (WIDTH, y)
+        )
 
-    # Animated terminal
-    tx, ty = terminal
-    tcx, tcy = OX + tx*TILE + 20, OY + ty*TILE + 20
-    terminal_color = GREEN if terminal_unlocked else PURPLE
-    pygame.draw.circle(screen, (*terminal_color,), (tcx, tcy),
-                       19 + int(pulse * 4), 2)
-    pygame.draw.rect(screen, terminal_color,
-                     (tcx-11, tcy-11, 22, 22), border_radius=5)
-    pygame.draw.circle(screen, WHITE, (tcx, tcy), 4)
+    # Subtle background grid
+    for x in range(20, WIDTH, 40):
+        pygame.draw.line(
+            screen, (9, 21, 37),
+            (x, 100), (x, 565), 1
+        )
 
-    # Pulsing exit door
-    ex, ey = exit_cell
-    ecx, ecy = OX + ex*TILE + 20, OY + ey*TILE + 20
-    door_color = GREEN if exit_unlocked else RED
-    pygame.draw.circle(screen, door_color, (ecx, ecy),
-                       20 + int(pulse * 5), 2)
-    pygame.draw.rect(screen, door_color,
-                     (ecx-12, ecy-15, 24, 30), border_radius=5)
-    pygame.draw.circle(screen, WHITE, (ecx+5, ecy), 2)
+    for y in range(110, 570, 40):
+        pygame.draw.line(
+            screen, (9, 21, 37),
+            (15, y), (1185, y), 1
+        )
 
-    # Energy coins
-    for index, (cx, cy) in enumerate(coins):
-        x, y = OX + cx*TILE + 20, OY + cy*TILE + 20
-        glow = 12 + int((math.sin(now * 0.006 + index) + 1) * 3)
-        pygame.draw.circle(screen, (100, 75, 25), (x, y), glow)
-        pygame.draw.circle(screen, (255, 205, 55), (x, y), 9)
-        pygame.draw.circle(screen, (255, 245, 170), (x, y), 5)
-        pygame.draw.circle(screen, WHITE, (x-2, y-3), 2)
+    # Decorative background particles
+    for i in range(75):
+        sx = (i * 173 + 37) % WIDTH
+        sy = (i * 97 + 19) % HEIGHT
+        pygame.draw.circle(
+            screen, (25, 48, 70), (sx, sy), 1
+        )
 
-    # Moving enemy
+    # --------------------------------------------------
+    # HEADER
+    # --------------------------------------------------
+    pygame.draw.rect(
+        screen, (5, 13, 27),
+        (0, 0, WIDTH, 94)
+    )
+
+    pygame.draw.line(
+        screen, (22, 75, 105),
+        (25, 93), (1175, 93), 1
+    )
+
+    pygame.draw.line(
+        screen, (40, 205, 240),
+        (25, 92), (180, 92), 2
+    )
+
+    text(
+        "NEON SHADOWS",
+        font_title, (75, 225, 255), (600, 29)
+    )
+
+    text(
+        "ESCAPE THE CYBER MAZE",
+        font_small, (105, 145, 175), (600, 65)
+    )
+
+    # Header status indicators
+    pygame.draw.circle(
+        screen, (50, 240, 145), (1080, 35), 4
+    )
+    text(
+        "SYSTEM ONLINE", font_small,
+        (95, 220, 165), (1135, 35)
+    )
+
+    # --------------------------------------------------
+    # MAZE GEOMETRY
+    # --------------------------------------------------
+    tile_w, tile_h = 30, 30
+    board_x, board_y = 225, 145
+
+    rows, cols = len(maze), len(maze[0])
+    board_w = cols * tile_w
+    board_h = rows * tile_h
+
+    def cell_center(cell):
+        x, y = cell
+        return (
+            board_x + x * tile_w + tile_w // 2,
+            board_y + y * tile_h + tile_h // 2
+        )
+
+    # Outer arena shadow
+    frame = pygame.Rect(
+        board_x - 13, board_y - 13,
+        board_w + 26, board_h + 26
+    )
+
+    pygame.draw.rect(
+        screen, (1, 3, 12),
+        frame.inflate(14, 14),
+        border_radius=15
+    )
+
+    # Main arena body
+    pygame.draw.rect(
+        screen, (7, 15, 29),
+        frame, border_radius=10
+    )
+
+    pygame.draw.rect(
+        screen, (28, 86, 120),
+        frame, 2, border_radius=10
+    )
+
+    pygame.draw.rect(
+        screen, (13, 30, 48),
+        frame.inflate(-7, -7), 1,
+        border_radius=7
+    )
+
+    # Arena corner accents
+    corners = [
+        (frame.left + 5, frame.top + 5, 1, 1),
+        (frame.right - 5, frame.top + 5, -1, 1),
+        (frame.left + 5, frame.bottom - 5, 1, -1),
+        (frame.right - 5, frame.bottom - 5, -1, -1)
+    ]
+
+    for cx, cy, dx, dy in corners:
+        pygame.draw.line(
+            screen, (65, 215, 245),
+            (cx, cy), (cx + dx * 17, cy), 2
+        )
+        pygame.draw.line(
+            screen, (65, 215, 245),
+            (cx, cy), (cx, cy + dy * 17), 2
+        )
+
+    # --------------------------------------------------
+    # MAZE FLOOR
+    # --------------------------------------------------
+    for y in range(rows):
+        for x in range(cols):
+            px = board_x + x * tile_w
+            py = board_y + y * tile_h
+
+            rect = pygame.Rect(
+                px, py, tile_w, tile_h
+            )
+
+            if maze[y][x] == 0:
+                pygame.draw.rect(
+                    screen, (9, 20, 34), rect
+                )
+
+                pygame.draw.rect(
+                    screen, (17, 34, 51),
+                    rect, 1
+                )
+
+                # Floor micro-detail
+                pygame.draw.line(
+                    screen, (20, 39, 54),
+                    (px + 5, py + 25),
+                    (px + 11, py + 25), 1
+                )
+
+    # --------------------------------------------------
+    # MAZE WALLS - ARMORED NEON STRUCTURE
+    # --------------------------------------------------
+    for y in range(rows):
+        for x in range(cols):
+            if maze[y][x] != 1:
+                continue
+
+            px = board_x + x * tile_w
+            py = board_y + y * tile_h
+
+            wall = pygame.Rect(
+                px + 2, py + 2, 26, 26
+            )
+
+            # Deep shadow
+            pygame.draw.rect(
+                screen, (2, 5, 14),
+                (px + 4, py + 5, 27, 27),
+                border_radius=4
+            )
+
+            # Wall body
+            pygame.draw.rect(
+                screen, (15, 35, 53),
+                wall, border_radius=4
+            )
+
+            # Inner metallic surface
+            pygame.draw.rect(
+                screen, (20, 46, 64),
+                (px + 5, py + 5, 20, 20),
+                1, border_radius=3
+            )
+
+            # Neon border
+            pygame.draw.rect(
+                screen, (36, 105, 139),
+                wall, 1, border_radius=4
+            )
+
+            # Top lighting
+            pygame.draw.line(
+                screen, (70, 190, 220),
+                (px + 6, py + 3),
+                (px + 23, py + 3), 2
+            )
+
+            # Small surface highlight
+            pygame.draw.line(
+                screen, (35, 82, 108),
+                (px + 5, py + 9),
+                (px + 5, py + 19), 1
+            )
+
+    # --------------------------------------------------
+    # ENERGY COINS
+    # --------------------------------------------------
+    for coin in coins:
+        cx, cy = cell_center(coin)
+
+        phase = now * 0.005 + cx * 0.03
+        coin_pulse = (math.sin(phase) + 1) / 2
+
+        radius = 7 + int(coin_pulse * 2)
+
+        # Ambient glow
+        pygame.draw.circle(
+            screen, (48, 32, 8),
+            (cx, cy), 17
+        )
+        pygame.draw.circle(
+            screen, (88, 53, 12),
+            (cx, cy), 12
+        )
+
+        # Rotating hexagonal frame
+        hex_points = []
+
+        for i in range(6):
+            a = math.pi / 3 * i + phase * 0.2
+            hex_points.append((
+                int(cx + 13 * math.cos(a)),
+                int(cy + 13 * math.sin(a))
+            ))
+
+        pygame.draw.polygon(
+            screen, (190, 125, 35),
+            hex_points, 1
+        )
+
+        # Metallic coin body
+        pygame.draw.circle(
+            screen, (110, 65, 15),
+            (cx, cy + 1), radius + 2
+        )
+
+        pygame.draw.circle(
+            screen, (245, 165, 38),
+            (cx, cy), radius
+        )
+
+        pygame.draw.circle(
+            screen, (255, 220, 125),
+            (cx, cy), radius - 2, 1
+        )
+
+        # Energy core
+        pygame.draw.polygon(
+            screen, (255, 248, 210),
+            [
+                (cx, cy - 4),
+                (cx + 3, cy),
+                (cx, cy + 4),
+                (cx - 3, cy)
+            ]
+        )
+
+        pygame.draw.circle(
+            screen, (255, 255, 245),
+            (cx, cy), 1
+        )
+
+        # Floating particles
+        for side in (-1, 1):
+            particle_x = cx + side * 11
+            particle_y = cy + int(
+                math.sin(phase + side) * 5
+            )
+
+            pygame.draw.circle(
+                screen, (255, 210, 120),
+                (particle_x, particle_y), 1
+            )
+
+    # --------------------------------------------------
+    # TERMINAL
+    # --------------------------------------------------
+    tx, ty = cell_center(terminal)
+
+    terminal_color = (
+        (45, 245, 155)
+        if terminal_unlocked
+        else (195, 100, 255)
+    )
+
+    terminal_pulse = 17 + int(pulse * 3)
+
+    pygame.draw.circle(
+        screen, (40, 20, 65),
+        (tx, ty), terminal_pulse
+    )
+
+    pygame.draw.circle(
+        screen, terminal_color,
+        (tx, ty), 17, 1
+    )
+
+    pygame.draw.rect(
+        screen, (9, 19, 37),
+        (tx - 11, ty - 11, 22, 22),
+        border_radius=5
+    )
+
+    pygame.draw.rect(
+        screen, terminal_color,
+        (tx - 11, ty - 11, 22, 22),
+        2, border_radius=5
+    )
+
+    pygame.draw.line(
+        screen, terminal_color,
+        (tx - 5, ty), (tx + 5, ty), 2
+    )
+
+    pygame.draw.line(
+        screen, terminal_color,
+        (tx, ty - 5), (tx, ty + 5), 2
+    )
+
+    # --------------------------------------------------
+    # EXIT GATE
+    # --------------------------------------------------
+    ex, ey = cell_center(exit_cell)
+
+    exit_color = (
+        (45, 255, 155)
+        if exit_unlocked
+        else (255, 65, 90)
+    )
+
+    pygame.draw.circle(
+        screen, (55, 12, 28),
+        (ex, ey), 19
+    )
+
+    pygame.draw.rect(
+        screen, (15, 20, 33),
+        (ex - 13, ey - 14, 26, 28),
+        border_radius=5
+    )
+
+    pygame.draw.rect(
+        screen, exit_color,
+        (ex - 12, ey - 13, 24, 26),
+        2, border_radius=5
+    )
+
+    pygame.draw.line(
+        screen, exit_color,
+        (ex - 6, ey - 7),
+        (ex - 6, ey + 7), 2
+    )
+
+    pygame.draw.line(
+        screen, exit_color,
+        (ex + 6, ey - 7),
+        (ex + 6, ey + 7), 2
+    )
+
+    pygame.draw.circle(
+        screen, exit_color,
+        (ex, ey), 2
+    )
+
+    # --------------------------------------------------
+    # SECURITY DRONE
+    # --------------------------------------------------
     if enemy_pos is not None:
-        ax, ay = enemy_pos
-        exx, eyy = OX + ax*TILE + 20, OY + ay*TILE + 20
-        pygame.draw.circle(screen, (85, 15, 35), (exx, eyy), 20)
-        pygame.draw.circle(screen, RED, (exx, eyy), 14)
-        pygame.draw.circle(screen, WHITE, (exx-5, eyy-3), 3)
-        pygame.draw.circle(screen, WHITE, (exx+5, eyy-3), 3)
-        pygame.draw.line(screen, (70, 0, 20),
-                         (exx-5, eyy+6), (exx+5, eyy+6), 2)
+        enemy_x, enemy_y = cell_center(enemy_pos)
 
-    # Animated player glow
-    px, py = player
-    pcx, pcy = OX + px*TILE + 20, OY + py*TILE + 20
-    radius = 15 + int(pulse * 4)
-    pygame.draw.circle(screen, (0, 65, 95), (pcx, pcy), radius + 7)
-    pygame.draw.circle(screen, CYAN, (pcx, pcy), radius, 2)
-    pygame.draw.circle(screen, CYAN, (pcx, pcy), 11)
-    pygame.draw.circle(screen, WHITE, (pcx, pcy), 5)
+        if len(enemy_path) > 1:
+            next_index = max(
+                0,
+                min(
+                    len(enemy_path) - 1,
+                    enemy_index + enemy_direction
+                )
+            )
 
-    text("NEON SHADOWS  |  CYBER MAZE", font, WHITE, (600, 30))
-    text(f"LEVEL {level}/10", font, CYAN, (145, 635))
-    text(f"SCORE: {score}", font, WHITE, (330, 635))
-    text(f"LIVES: {'♥ ' * lives}", font, PINK, (510, 635))
-    text(f"COINS: {collected_coins}", font, (255, 210, 75), (700, 635))
-    text("WASD / ARROWS: MOVE     E: TERMINAL     ENTER: EXIT",
-         font_small, MUTED, (950, 635))
+            target_x, target_y = cell_center(
+                enemy_path[next_index]
+            )
 
-    if not terminal_unlocked:
-        text("PURPLE TERMINAL: REACH AND PRESS E",
-             font_small, PURPLE, (600, 670))
-    else:
-        text("EXIT UNLOCKED! REACH THE GREEN DOOR",
-             font_small, GREEN, (600, 670))
+            angle = math.atan2(
+                target_y - enemy_y,
+                target_x - enemy_x
+            )
+        else:
+            angle = 0
+
+        drone_pulse = (
+            math.sin(now * 0.007) + 1
+        ) / 2
+
+        rotation = now * 0.0015
+
+        # Vision cone
+        cone_surface = pygame.Surface(
+            (320, 320), pygame.SRCALPHA
+        )
+
+        cone_points = [(160, 160)]
+
+        for i in range(31):
+            a = angle - 0.48 + 0.96 * i / 30
+
+            cone_points.append((
+                160 + math.cos(a) * 142,
+                160 + math.sin(a) * 142
+            ))
+
+        pygame.draw.polygon(
+            cone_surface,
+            (255, 35, 65, 28),
+            cone_points
+        )
+
+        pygame.draw.lines(
+            cone_surface,
+            (255, 65, 90, 100),
+            False, cone_points[1:], 1
+        )
+
+        screen.blit(
+            cone_surface,
+            (enemy_x - 160, enemy_y - 160)
+        )
+
+        # Radar halo
+        pygame.draw.circle(
+            screen, (55, 8, 25),
+            (enemy_x, enemy_y), 20
+        )
+
+        pygame.draw.circle(
+            screen, (190, 35, 65),
+            (enemy_x, enemy_y),
+            16 + int(drone_pulse * 2), 1
+        )
+
+        # Radar markers
+        for i in range(4):
+            a = rotation + i * math.pi / 2
+
+            rx = int(enemy_x + math.cos(a) * 18)
+            ry = int(enemy_y + math.sin(a) * 18)
+
+            pygame.draw.circle(
+                screen, (255, 95, 120),
+                (rx, ry), 1
+            )
+
+        # Drone shadow
+        pygame.draw.ellipse(
+            screen, (2, 4, 12),
+            (enemy_x - 18, enemy_y + 10, 36, 9)
+        )
+
+        # Twin propulsion units
+        for side in (-1, 1):
+            sx = enemy_x + side * 13
+
+            pygame.draw.circle(
+                screen, (25, 12, 27),
+                (sx, enemy_y), 7
+            )
+
+            pygame.draw.circle(
+                screen, (125, 28, 50),
+                (sx, enemy_y), 5
+            )
+
+            pygame.draw.circle(
+                screen, (255, 75, 100),
+                (sx, enemy_y), 2
+            )
+
+            pygame.draw.line(
+                screen, (255, 100, 120),
+                (sx, enemy_y + 5),
+                (sx, enemy_y + 9 + int(drone_pulse * 2)),
+                2
+            )
+
+        # Armored chassis
+        body_points = []
+
+        for i in range(6):
+            a = math.pi / 3 * i
+
+            body_points.append((
+                int(enemy_x + math.cos(a) * 12),
+                int(enemy_y + math.sin(a) * 12)
+            ))
+
+        pygame.draw.polygon(
+            screen, (24, 11, 25),
+            body_points
+        )
+
+        pygame.draw.polygon(
+            screen, (145, 32, 58),
+            body_points, 2
+        )
+
+        # Inner mechanical core
+        pygame.draw.circle(
+            screen, (48, 15, 30),
+            (enemy_x, enemy_y), 8
+        )
+
+        pygame.draw.circle(
+            screen, (205, 42, 70),
+            (enemy_x, enemy_y), 6
+        )
+
+        # Scanning eye
+        pygame.draw.circle(
+            screen, (255, 65, 95),
+            (enemy_x, enemy_y), 4
+        )
+
+        pygame.draw.circle(
+            screen, (255, 230, 235),
+            (enemy_x, enemy_y), 2
+        )
+
+        # Direction sensor
+        sensor_x = int(
+            enemy_x + math.cos(angle) * 10
+        )
+
+        sensor_y = int(
+            enemy_y + math.sin(angle) * 10
+        )
+
+        pygame.draw.circle(
+            screen, (255, 130, 150),
+            (sensor_x, sensor_y), 2
+        )
+
+    # --------------------------------------------------
+    # PLAYER ROBOT
+    # --------------------------------------------------
+    px, py = cell_center(player)
+
+    # Energy aura
+    pygame.draw.circle(
+        screen, (0, 55, 85),
+        (px, py), 21
+    )
+
+    pygame.draw.circle(
+        screen, (0, 205, 240),
+        (px, py), 18, 1
+    )
+
+    # Shadow
+    pygame.draw.ellipse(
+        screen, (2, 10, 24),
+        (px - 15, py + 8, 30, 9)
+    )
+
+    # Legs
+    pygame.draw.line(
+        screen, (15, 75, 105),
+        (px - 5, py + 7),
+        (px - 7, py + 12), 4
+    )
+
+    pygame.draw.line(
+        screen, (15, 75, 105),
+        (px + 5, py + 7),
+        (px + 7, py + 12), 4
+    )
+
+    pygame.draw.ellipse(
+        screen, (5, 25, 45),
+        (px - 12, py + 9, 10, 6)
+    )
+
+    pygame.draw.ellipse(
+        screen, (5, 25, 45),
+        (px + 2, py + 9, 10, 6)
+    )
+
+    # Arms
+    pygame.draw.line(
+        screen, (20, 105, 145),
+        (px - 9, py - 5),
+        (px - 13, py + 4), 5
+    )
+
+    pygame.draw.line(
+        screen, (20, 105, 145),
+        (px + 9, py - 5),
+        (px + 13, py + 4), 5
+    )
+
+    pygame.draw.circle(
+        screen, (55, 220, 245),
+        (px - 13, py + 4), 3
+    )
+
+    pygame.draw.circle(
+        screen, (55, 220, 245),
+        (px + 13, py + 4), 3
+    )
+
+    # Body armor
+    pygame.draw.rect(
+        screen, (4, 28, 48),
+        (px - 10, py - 8, 20, 19),
+        border_radius=5
+    )
+
+    pygame.draw.rect(
+        screen, (35, 175, 210),
+        (px - 9, py - 8, 18, 18),
+        2, border_radius=5
+    )
+
+    # Chest core
+    pygame.draw.circle(
+        screen, (0, 95, 135),
+        (px, py + 1), 5
+    )
+
+    pygame.draw.circle(
+        screen, (75, 245, 255),
+        (px, py + 1), 3
+    )
+
+    pygame.draw.circle(
+        screen, (235, 255, 255),
+        (px, py + 1), 1
+    )
+
+    # Helmet
+    pygame.draw.rect(
+        screen, (8, 38, 60),
+        (px - 12, py - 20, 24, 17),
+        border_radius=7
+    )
+
+    pygame.draw.rect(
+        screen, (45, 205, 240),
+        (px - 12, py - 20, 24, 17),
+        2, border_radius=7
+    )
+
+    # Helmet modules
+    pygame.draw.rect(
+        screen, (20, 115, 155),
+        (px - 15, py - 15, 4, 8),
+        border_radius=2
+    )
+
+    pygame.draw.rect(
+        screen, (20, 115, 155),
+        (px + 11, py - 15, 4, 8),
+        border_radius=2
+    )
+
+    # Visor
+    pygame.draw.rect(
+        screen, (0, 15, 35),
+        (px - 9, py - 16, 18, 9),
+        border_radius=3
+    )
+
+    pygame.draw.line(
+        screen, (75, 235, 255),
+        (px - 7, py - 14),
+        (px + 7, py - 14), 1
+    )
+
+    # Eyes
+    pygame.draw.circle(
+        screen, (100, 250, 255),
+        (px - 4, py - 12), 2
+    )
+
+    pygame.draw.circle(
+        screen, (100, 250, 255),
+        (px + 4, py - 12), 2
+    )
+
+    # Antenna
+    pygame.draw.line(
+        screen, (50, 190, 225),
+        (px, py - 20),
+        (px + 3, py - 25), 2
+    )
+
+    pygame.draw.circle(
+        screen, (100, 245, 255),
+        (px + 3, py - 25), 2
+    )
+
+    # --------------------------------------------------
+    # DASHBOARD PANELS
+    # --------------------------------------------------
+    left_panel = pygame.Rect(24, 125, 180, 425)
+    right_panel = pygame.Rect(996, 125, 180, 425)
+
+    for panel_rect in (left_panel, right_panel):
+
+        # Shadow
+        pygame.draw.rect(
+            screen, (1, 4, 12),
+            panel_rect.move(0, 6),
+            border_radius=13
+        )
+
+        # Panel body
+        pygame.draw.rect(
+            screen, (7, 16, 31),
+            panel_rect,
+            border_radius=13
+        )
+
+        # Inner border
+        pygame.draw.rect(
+            screen, (18, 43, 62),
+            panel_rect.inflate(-5, -5),
+            1, border_radius=10
+        )
+
+        # Outer border
+        pygame.draw.rect(
+            screen, (36, 105, 140),
+            panel_rect, 1,
+            border_radius=13
+        )
+
+        # Neon header accent
+        pygame.draw.line(
+            screen, (55, 205, 235),
+            (panel_rect.x + 16, panel_rect.y + 2),
+            (panel_rect.right - 16, panel_rect.y + 2),
+            2
+        )
+
+    # --------------------------------------------------
+    # LEFT PANEL - MISSION
+    # --------------------------------------------------
+    text(
+        "MISSION", font_title,
+        (65, 220, 255), (114, 158)
+    )
+
+    pygame.draw.line(
+        screen, (35, 100, 140),
+        (43, 185), (185, 185), 1
+    )
+
+    text(
+        f"LEVEL {level:02d}", font_title,
+        (255, 200, 75), (114, 220)
+    )
+
+    text(
+        "PRIMARY OBJECTIVE", font_small,
+        (115, 155, 190), (114, 270)
+    )
+
+    # Mission steps
+    mission_items = [
+        ("01", "FIND TERMINAL"),
+        ("02", "SOLVE THE QUIZ"),
+        ("03", "UNLOCK THE EXIT")
+    ]
+
+    for i, (number, label) in enumerate(mission_items):
+        y = 305 + i * 38
+
+        pygame.draw.circle(
+            screen, (15, 50, 72),
+            (52, y), 10
+        )
+
+        pygame.draw.circle(
+            screen, (45, 160, 195),
+            (52, y), 10, 1
+        )
+
+        text(
+            number, font_small,
+            (85, 210, 230), (52, y)
+        )
+
+        text(
+            label, font_small,
+            (215, 225, 240), (121, y)
+        )
+
+    pygame.draw.line(
+        screen, (35, 100, 140),
+        (43, 380), (185, 380), 1
+    )
+
+    text(
+        "TERMINAL", font_small,
+        (130, 160, 190), (114, 410)
+    )
+
+    text(
+        "UNLOCKED" if terminal_unlocked else "LOCKED",
+        font_small,
+        (55, 245, 145) if terminal_unlocked
+        else (205, 100, 255),
+        (114, 438)
+    )
+
+    text(
+        "EXIT GATE", font_small,
+        (130, 160, 190), (114, 478)
+    )
+
+    text(
+        "OPEN" if exit_unlocked else "SEALED",
+        font_small,
+        (55, 245, 145) if exit_unlocked
+        else (255, 75, 95),
+        (114, 505)
+    )
+
+    # --------------------------------------------------
+    # RIGHT PANEL - PLAYER STATUS
+    # --------------------------------------------------
+    text(
+        "STATUS", font_title,
+        (65, 220, 255), (1086, 158)
+    )
+
+    pygame.draw.line(
+        screen, (35, 100, 140),
+        (1015, 185), (1157, 185), 1
+    )
+
+    text(
+        "SCORE", font_small,
+        (130, 160, 190), (1086, 220)
+    )
+
+    text(
+        str(score), font_title,
+        (180, 135, 255), (1086, 250)
+    )
+
+    pygame.draw.line(
+        screen, (25, 65, 90),
+        (1018, 278), (1154, 278), 1
+    )
+
+    text(
+        "LIVES", font_small,
+        (130, 160, 190), (1086, 300)
+    )
+
+    for i in range(3):
+        color = (
+            (255, 65, 105)
+            if i < lives
+            else (65, 45, 65)
+        )
+
+        pygame.draw.circle(
+            screen, (65, 15, 35),
+            (1048 + i * 36, 335), 11
+        )
+
+        pygame.draw.circle(
+            screen, color,
+            (1048 + i * 36, 335), 8
+        )
+
+    pygame.draw.line(
+        screen, (25, 65, 90),
+        (1018, 365), (1154, 365), 1
+    )
+
+    text(
+        "COLLECTED ENERGY", font_small,
+        (130, 160, 190), (1086, 390)
+    )
+
+    text(
+        f"{collected_coins:02d} / {LEVEL_CONFIG.get(level, LEVEL_CONFIG[10])['coins']:02d}",
+        font_title, (255, 200, 65), (1086, 420)
+    )
+
+    pygame.draw.line(
+        screen, (25, 65, 90),
+        (1018, 445), (1154, 445), 1
+    )
+
+    text(
+        "QUIZ PROGRESS", font_small,
+        (130, 160, 190), (1086, 475)
+    )
+
+    text(
+        f"{question_number}/10",
+        font_title, (65, 220, 255), (1086, 505)
+    )
+
+    # --------------------------------------------------
+    # FOOTER - CONTROL BAR
+    # --------------------------------------------------
+    footer = pygame.Rect(24, 590, 1152, 55)
+
+    pygame.draw.rect(
+        screen, (4, 11, 24),
+        footer, border_radius=10
+    )
+
+    pygame.draw.rect(
+        screen, (28, 85, 115),
+        footer, 1, border_radius=10
+    )
+
+    pygame.draw.line(
+        screen, (50, 190, 225),
+        (footer.x + 18, footer.y + 2),
+        (footer.x + 95, footer.y + 2), 2
+    )
+
+    controls = [
+        ("WASD / ARROWS", "MOVE", 175),
+        ("E", "ACCESS TERMINAL", 465),
+        ("ENTER", "EXIT", 755),
+        ("ESC", "MENU", 1030)
+    ]
+
+    for key, action, x in controls:
+        pygame.draw.rect(
+            screen, (13, 34, 52),
+            (x - 65, 605, 65, 25),
+            border_radius=5
+        )
+
+        pygame.draw.rect(
+            screen, (38, 105, 140),
+            (x - 65, 605, 65, 25),
+            1, border_radius=5
+        )
+
+        text(
+            key, font_small,
+            (100, 220, 245), (x - 32, 617)
+        )
+
+        text(
+            action, font_small,
+            (170, 190, 210), (x + 65, 617)
+        )
+
 
 def draw_quiz():
     panel("CYBER TERMINAL CHALLENGE")
@@ -357,32 +1369,104 @@ def lose_life():
 
 def answer_question(index):
     global score, question_number, quiz_active, terminal_unlocked
-    global message, message_until, screen_name
+    global exit_unlocked, message, message_until, screen_name, lives
+
+    if not quiz_active or question_number >= len(questions):
+        return
+
     if index == questions[question_number][2]:
         score += 10
         question_number += 1
-        terminal_unlocked = True
-        message = "CORRECT! EXIT DOOR UNLOCKED"
+
+        if question_number >= len(questions):
+            terminal_unlocked = True
+            exit_unlocked = True
+            message = "ALL 10 CHALLENGES CLEARED! EXIT UNLOCKED"
+        else:
+            message = f"CORRECT! CHALLENGE {question_number}/10 CLEARED"
     else:
-        global lives
         lives -= 1
-        message = "WRONG ANSWER! LIFE LOST"
+        message = "WRONG ANSWER! ONE LIFE LOST"
+
     quiz_active = False
     screen_name = "game"
-    message_until = pygame.time.get_ticks() + 1600
+    message_until = pygame.time.get_ticks() + 2500
+
     if lives <= 0:
         finish_game(False)
+
 
 def finish_game(won):
     global screen_name
     screen_name = "victory" if won else "gameover"
 
+
+def complete_level():
+    global screen_name, max_unlocked_level
+    max_unlocked_level = max(max_unlocked_level, min(10, level + 1))
+    save_progress()
+    screen_name = "level_complete"
+
+
+def draw_level_complete():
+    screen.fill(DARK)
+
+    now = pygame.time.get_ticks()
+    pulse = (math.sin(now * 0.004) + 1) / 2
+    glow = int(190 + pulse * 65)
+
+    panel(f"MISSION ACCOMPLISHED - {LEVEL_CONFIG[level]['name']}")
+
+    title_font = pygame.font.SysFont("arial", 42, bold=True)
+    info_font = pygame.font.SysFont("arial", 22, bold=True)
+
+    title = title_font.render(
+        f"LEVEL {level} - {LEVEL_CONFIG[level]['name']} COMPLETED", True, (glow, 255, 190)
+    )
+    screen.blit(title, title.get_rect(center=(600, 245)))
+
+    pygame.draw.rect(
+        screen, (10, 22, 42),
+        (280, 300, 640, 125), border_radius=15
+    )
+    pygame.draw.rect(
+        screen, CYAN, (280, 300, 640, 125),
+        2, border_radius=15
+    )
+
+    text(f"FINAL SCORE: {score}", info_font, CYAN, (440, 335))
+    text(f"COINS COLLECTED: {collected_coins}",
+         info_font, (255, 205, 65), (760, 335))
+    text(f"REMAINING LIVES: {lives}/3",
+         info_font, GREEN, (600, 390))
+
+    global buttons
+    next_label = "VIEW FINAL RESULTS" if level >= 10 else "NEXT LEVEL"
+
+    buttons = [
+        (next_label, pygame.Rect(300, 475, 280, 58)),
+        ("MAIN MENU", pygame.Rect(620, 475, 280, 58))
+    ]
+
+    for label, rect in buttons:
+        pygame.draw.rect(screen, (15, 32, 58), rect, border_radius=10)
+        pygame.draw.rect(screen, CYAN, rect, 2, border_radius=10)
+        text(label, font, WHITE, rect.center)
+
 def next_level():
     global level, question_number, quiz_active, screen_name
+    global max_unlocked_level, collected_coins
+
     if level >= 10:
         finish_game(True)
         return
+
     level += 1
+    max_unlocked_level = max(max_unlocked_level, level)
+    save_progress()
+
+    question_number = 0
+    collected_coins = 0
     make_maze()
     screen_name = "game"
     quiz_active = False
@@ -393,7 +1477,7 @@ def draw_result(won):
     text("CONGRATULATIONS! YOU ESCAPED THE CYBER MAZE!" if won
          else "THE CYBER MAZE WON THIS TIME!", font_title,
          GREEN if won else RED, (600, 270))
-    text(f"FINAL SCORE: {score} / 100", font_title, CYAN, (600, 345))
+    text(f"FINAL SCORE: {score}", font_title, CYAN, (600, 345))
     text(f"LEVEL REACHED: {level}/10", font, WHITE, (600, 395))
     global buttons
     buttons = [
@@ -413,10 +1497,49 @@ def move_player(dx, dy):
         player = [nx, ny]
         if (nx, ny) in coins:
             coins.remove((nx, ny))
+            play_sfx(coin_sound)
             collected_coins += 1
             score = min(100, score + 2)
             message = "ENERGY COIN COLLECTED! +2 BONUS"
             message_until = pygame.time.get_ticks() + 1100
+
+def draw_level_select():
+    screen.fill(DARK)
+    panel("SELECT YOUR LEVEL")
+
+    text(
+        f"UNLOCKED: {max_unlocked_level}/10",
+        font, GREEN, (600, 165)
+    )
+    text(
+        "Choose an available mission to begin.",
+        font_small, (150, 190, 210), (600, 202)
+    )
+
+    global buttons
+    buttons = []
+
+    for i in range(10):
+        row, col = divmod(i, 5)
+        rect = pygame.Rect(125 + col * 195, 245 + row * 112, 165, 78)
+        unlocked = i + 1 <= max_unlocked_level
+        label = f"LEVEL {i + 1}" if unlocked else f"LEVEL {i + 1}  LOCKED"
+        buttons.append((label, rect))
+
+        fill = (12, 48, 65) if unlocked else (25, 27, 40)
+        border = CYAN if unlocked else (75, 80, 95)
+        color = WHITE if unlocked else (115, 120, 135)
+
+        pygame.draw.rect(screen, fill, rect, border_radius=10)
+        pygame.draw.rect(screen, border, rect, 2, border_radius=10)
+        text(label, font_small, color, rect.center)
+
+    back_rect = pygame.Rect(450, 505, 300, 55)
+    buttons.append(("BACK TO HOME", back_rect))
+    pygame.draw.rect(screen, (20, 35, 65), back_rect, border_radius=9)
+    pygame.draw.rect(screen, CYAN, back_rect, 2, border_radius=9)
+    text("BACK TO HOME", font, WHITE, back_rect.center)
+
 
 def click_button(pos):
     global screen_name, music_on, quiz_active
@@ -436,16 +1559,32 @@ def click_button(pos):
                     sys.exit()
             elif screen_name == "quiz":
                 answer_question(i)
+            elif screen_name == "level_complete":
+                if i == 0:
+                    next_level()
+                else:
+                    screen_name = "home"
             elif screen_name in ("victory", "gameover"):
                 if i == 0:
                     start_game()
                 else:
                     screen_name = "home"
-            elif screen_name in ("info", "levels", "settings"):
-                if screen_name == "settings" and i == 0:
+            elif screen_name == "levels":
+                if i < 10:
+                    selected = i + 1
+                    if selected <= max_unlocked_level:
+                        start_game(selected)
+                else:
+                    screen_name = "home"
+            elif screen_name == "info":
+                if label == "BACK TO HOME":
+                    screen_name = "home"
+
+            elif screen_name == "settings":
+                if label == "TOGGLE MUSIC":
                     music_on = not music_on
                     pygame.mixer.music.set_volume(.22 if music_on else 0)
-                else:
+                elif label == "BACK TO HOME":
                     screen_name = "home"
 
 def draw_simple_page(title, lines):
@@ -474,13 +1613,22 @@ def keep_background_music_playing():
 
 def update_enemy():
     global enemy_index, enemy_direction, enemy_pos, enemy_last_move
-    global lives, player, message, message_until, enemy_hit_until
+    global lives, player, message, message_until, enemy_hit_until, last_laser_sound
 
     if not enemy_path:
         return
 
     now = pygame.time.get_ticks()
-    if now - enemy_last_move >= 430:
+
+    # Restrained targeting pulse; never trigger it every frame.
+    if enemy_pos is not None:
+        target_distance = abs(enemy_pos[0] - player[0]) + abs(enemy_pos[1] - player[1])
+        if 0 < target_distance <= 4 and now - last_laser_sound >= 900:
+            play_sfx(laser_sound)
+            last_laser_sound = now
+
+    enemy_interval = LEVEL_CONFIG.get(level, LEVEL_CONFIG[10])["speed"]
+    if now - enemy_last_move >= enemy_interval:
         enemy_index += enemy_direction
         if enemy_index >= len(enemy_path) - 1:
             enemy_index = len(enemy_path) - 1
@@ -492,6 +1640,7 @@ def update_enemy():
         enemy_last_move = now
 
     if enemy_pos == tuple(player) and now >= enemy_hit_until:
+        play_sfx(explosion_sound)
         lives -= 1
         player = [1, 1]
         enemy_hit_until = now + 1500
@@ -515,6 +1664,10 @@ while running:
                     screen_name = "home"
                     quiz_active = False
 
+            if screen_name == "quiz":
+                if event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
+                    answer_question(event.key - pygame.K_1)
+
             if screen_name == "game" and not quiz_active:
                 if event.key in (pygame.K_UP, pygame.K_w):
                     move_player(0, -1)
@@ -525,14 +1678,26 @@ while running:
                 elif event.key in (pygame.K_RIGHT, pygame.K_d):
                     move_player(1, 0)
                 elif event.key == pygame.K_e:
-                    if tuple(player) == terminal and not terminal_unlocked:
+                    print(f"DEBUG E PRESSED | Screen={screen_name} | Player={player} | Terminal={terminal} | Unlocked={terminal_unlocked}")
+                    if (abs(player[0] - terminal[0]) + abs(player[1] - terminal[1]) <= 1) and not terminal_unlocked:
                         if question_number < 10:
                             quiz_active = True
                             question_start = pygame.time.get_ticks()
                             screen_name = "quiz"
+                            print("QUIZ SCREEN ACTIVE")
                 elif event.key == pygame.K_RETURN:
-                    if tuple(player) == exit_cell and exit_unlocked:
-                        next_level()
+                    exit_distance = (
+                        abs(player[0] - exit_cell[0])
+                        + abs(player[1] - exit_cell[1])
+                    )
+                    print(
+                        f"ENTER PRESSED | Player={player} | "
+                        f"Exit={exit_cell} | Distance={exit_distance} | "
+                        f"Unlocked={exit_unlocked}"
+                    )
+                    if exit_distance <= 1 and (exit_unlocked or terminal_unlocked):
+                        print(f"LEVEL {level} COMPLETED")
+                        complete_level()
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             click_button(event.pos)
@@ -543,17 +1708,18 @@ while running:
     elif screen_name == "game":
         update_enemy()
         draw_maze()
-        if tuple(player) == terminal and not terminal_unlocked:
+        if (abs(player[0] - terminal[0]) + abs(player[1] - terminal[1]) <= 1) and not terminal_unlocked:
             text("PRESS E TO ACCESS TERMINAL", font_small, PURPLE, (600, 60))
         if tuple(player) == exit_cell:
             if exit_unlocked:
-                text("PRESS ENTER TO ENTER NEXT LEVEL", font_small, GREEN, (600, 60))
+                text("PRESS ENTER TO COMPLETE LEVEL", font_small, GREEN, (600, 60))
             else:
                 text("EXIT LOCKED - SOLVE THE TERMINAL", font_small, RED, (600, 60))
         if terminal_unlocked:
             exit_unlocked = True
         if message and pygame.time.get_ticks() < message_until:
-            text(message, font, GREEN if "CORRECT" in message else RED, (600, 75))
+            text(message, font_title, GREEN if "CORRECT" in message else RED, (600, 75))
+            text(f"SCORE: {score}     LIVES: {lives}", font, WHITE, (600, 115))
 
     elif screen_name == "quiz":
         draw_quiz()
@@ -569,11 +1735,7 @@ while running:
         ])
 
     elif screen_name == "levels":
-        draw_simple_page("LEVEL SELECT", [
-            f"CURRENT PROGRESS: LEVEL {level}/10",
-            "Complete each maze to unlock the next one.",
-            "Press BACK TO HOME to continue."
-        ])
+        draw_level_select()
 
     elif screen_name == "settings":
         draw_simple_page("SETTINGS", [
@@ -588,6 +1750,9 @@ while running:
             pygame.draw.rect(screen, (20, 35, 65), rect, border_radius=8)
             pygame.draw.rect(screen, CYAN, rect, 2, border_radius=8)
             text(label, font, WHITE, rect.center)
+
+    elif screen_name == "level_complete":
+        draw_level_complete()
 
     elif screen_name == "victory":
         draw_result(True)
