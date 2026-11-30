@@ -5,7 +5,7 @@
 | **Student Name** | Mst. Setara Khatun |
 | **Student ID** | 11230321387 |
 | **Department** | Computer Science and Engineering (CSE) |
-| **Course** | Computer Graphics Lab |
+| **Course** | Computer Graphics and Multimedia System |
 | **Project Type** | Individual Game Development Project |
 | **University** | Northern University of Business and Technology, Khulna |
 | **Technology** | Python 3.14 + Pygame CE |
@@ -45,7 +45,7 @@
 
 ## Project Overview
 
-**NEON SHADOWS: Escape the Cyber Maze** is an individual Computer Graphics Lab project developed with Python and Pygame CE. It is a cyberpunk-inspired 2D maze adventure in which the player navigates a generated maze, interacts with a cyber terminal, answers computer-science quiz questions, and unlocks the exit to advance.
+**NEON SHADOWS: Escape the Cyber Maze** is an individual Computer Graphics and Multimedia System project developed with Python and Pygame CE. It is a cyberpunk-inspired 2D maze adventure in which the player navigates a generated maze, interacts with a cyber terminal, answers computer-science quiz questions, and unlocks the exit to advance.
 
 The project combines real-time input handling, grid-based maze representation, collision detection, graphical user-interface elements, timed challenges, audio playback, and game-state management.
 
@@ -199,7 +199,7 @@ python src/main.py
 | Field | Details |
 |---|---|
 | Project | NEON SHADOWS: Escape the Cyber Maze |
-| Course | Computer Graphics Lab |
+| Course | Computer Graphics and Multimedia System |
 | Project Type | Individual Game Development Project |
 | Developer | Mst. Setara Khatun |
 | Student ID | 11230321387 |
@@ -216,4 +216,6 @@ python src/main.py
 Made for learning, creativity, and the love of game development.
 
 </div>
+
+
 
