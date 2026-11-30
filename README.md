@@ -5,7 +5,7 @@
 | **Student Name** | Mst. Setara Khatun |
 | **Student ID** | 11230321387 |
 | **Department** | Computer Science and Engineering (CSE) |
-| **Course** | Computer Graphics and Multimedia System |
+| **Course** | Computer Graphics and Multimedia System Lab |
 | **Project Type** | Individual Game Development Project |
 | **University** | Northern University of Business and Technology, Khulna |
 | **Technology** | Python 3.14 + Pygame CE |
@@ -199,7 +199,7 @@ python src/main.py
 | Field | Details |
 |---|---|
 | Project | NEON SHADOWS: Escape the Cyber Maze |
-| Course | Computer Graphics and Multimedia System |
+| Course | Computer Graphics and Multimedia System Lab |
 | Project Type | Individual Game Development Project |
 | Developer | Mst. Setara Khatun |
 | Student ID | 11230321387 |
@@ -216,6 +216,4 @@ python src/main.py
 Made for learning, creativity, and the love of game development.
 
 </div>
-
-
 
