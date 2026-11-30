@@ -139,6 +139,7 @@ Cyber-Maze-Escape/
 |   |-- main.py
 |-- Weekly-Progress/
 |   |-- Week-01.md
+|   |-- Week-02.md
 |-- Cyber-Maze-Escape-Proposal.md
 |-- create_proposal_pdf.py
 |-- requirements.txt
@@ -181,12 +182,12 @@ python src/main.py
 
 ## Development Roadmap
 
-- [x] Week 01 - Project setup, proposal, repository and playable prototype
-- [x] Week 02 - Gameplay refinement and environment improvements
-- [ ] Week 03 - Maze and player improvements
-- [ ] Week 04 - Gameplay mechanics and interactions
-- [ ] Week 05 - Enemy, scoring and visual-effect refinement
-- [ ] Week 06 - Testing, optimization and final presentation
+- [x]- [x] Week 01 - Project setup, proposal, repository and playable prototype
+- [x]- [x] Week 02 - Gameplay refinement and environment improvements
+- [ ]- [ ] Week 03 - Maze and player improvements
+- [ ]- [ ] Week 04 - Gameplay mechanics and interactions
+- [ ]- [ ] Week 05 - Enemy, scoring and visual-effect refinement
+- [ ]- [ ] Week 06 - Testing, optimization and final presentation
 
 ## Documentation
 
@@ -216,4 +217,5 @@ python src/main.py
 Made for learning, creativity, and the love of game development.
 
 </div>
+
 
